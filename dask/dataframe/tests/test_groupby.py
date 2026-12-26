@@ -26,7 +26,8 @@ from dask.dataframe._compat import (
 )
 from dask.dataframe._pyarrow import to_pyarrow_string
 from dask.dataframe.backends import grouper_dispatch
-from dask.dataframe.groupby import NUMERIC_ONLY_NOT_IMPLEMENTED
+from dask.dataframe.dask_expr._groupby import _mean_agg
+from dask.dataframe.groupby import NUMERIC_ONLY_NOT_IMPLEMENTED, _finalize_mean
 from dask.dataframe.utils import assert_eq, pyarrow_strings_enabled
 from dask.utils import M
 
@@ -3293,3 +3294,47 @@ def test_agg_pyarrow_casts():
         x=("y", "var"), y=("y", "mean"), **additional_aggs
     )
     assert_eq(result, expected)
+
+
+@pytest.mark.parametrize("count_dtype", ["int64", "int64[pyarrow]"])
+def test_groupby_mean_large_float32_pyarrow_count(count_dtype):
+    # Two partitions contain 2**23 ones each; the second also contains a zero.
+    # Use their partial reductions so the regression doesn't allocate 2**24 rows.
+    partition_count = 2**23
+    partials = pd.DataFrame(
+        {
+            "arrow": pd.array([float(partition_count)] * 2, dtype="float32[pyarrow]"),
+            "numpy": [2, 4],
+            "arrow-count": pd.array(
+                [partition_count, partition_count + 1], dtype=count_dtype
+            ),
+            "numpy-count": [1, 1],
+        },
+        index=pd.Index(["a", "a"], name="group"),
+    )
+    expected = pd.DataFrame(
+        {
+            "arrow": pd.array([2**24 / (2**24 + 1)], dtype="float32[pyarrow]"),
+            "numpy": [3.0],
+        },
+        index=pd.Index(["a"], name="group"),
+    )
+
+    pd.testing.assert_frame_equal(
+        _mean_agg(partials, levels=0), expected, check_exact=True
+    )
+
+
+@pytest.mark.parametrize("count_dtype", ["int64", "int64[pyarrow]"])
+def test_agg_mean_large_float32_pyarrow_count(count_dtype):
+    totals = pd.DataFrame(
+        {
+            "sum": pd.array([float(2**24), 0.0], dtype="float32[pyarrow]"),
+            "count": pd.array([2**24 + 1, 0], dtype=count_dtype),
+        }
+    )
+    expected = pd.Series([2**24 / (2**24 + 1), pd.NA], dtype="float32[pyarrow]")
+
+    pd.testing.assert_series_equal(
+        _finalize_mean(totals, "sum", "count"), expected, check_exact=True
+    )

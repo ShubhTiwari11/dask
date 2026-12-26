@@ -1097,9 +1097,28 @@ def _apply_func_to_columns(df_like, prefix, func):
     return func(*columns)
 
 
+def _divide_groupby_mean(total, count):
+    # When the sum is float32, Arrow tries to cast the count to float32 and
+    # rejects counts above 2**24.
+    # Divide in float64, then restore the expected float32 result dtype.
+    if is_dataframe_like(total):
+        float32_dtypes = {
+            column: dtype
+            for column, dtype in total.dtypes.items()
+            if dtype == "float32[pyarrow]"
+        }
+        if float32_dtypes:
+            widened = total.astype(dict.fromkeys(float32_dtypes, "float64[pyarrow]"))
+            return (widened / count).astype(float32_dtypes)
+    elif total.dtype == "float32[pyarrow]":
+        return (total.astype("float64[pyarrow]") / count).astype(total.dtype)
+    return total / count
+
+
 def _finalize_mean(df, sum_column, count_column):
-    result = df[sum_column] / df[count_column]
-    return _adjust_for_arrow_na(result, df[count_column])
+    count = df[count_column]
+    result = _divide_groupby_mean(df[sum_column], count)
+    return _adjust_for_arrow_na(result, count)
 
 
 def _adjust_for_arrow_na(result, df, check_for_isna=False):

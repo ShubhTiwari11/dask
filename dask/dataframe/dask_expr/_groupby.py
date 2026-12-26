@@ -57,6 +57,7 @@ from dask.dataframe.groupby import (
     _cum_agg_filled,
     _cumcount_aggregate,
     _determine_levels,
+    _divide_groupby_mean,
     _groupby_aggregate,
     _groupby_aggregate_spec,
     _groupby_apply_funcs,
@@ -809,7 +810,7 @@ def _mean_agg(g, levels, sort=False, observed=False, dropna=True):
     s = result[result.columns[: len(result.columns) // 2]]
     c = result[result.columns[len(result.columns) // 2 :]]
     c.columns = s.columns
-    return s / c
+    return _divide_groupby_mean(s, c)
 
 
 class Mean(GroupByReduction):
